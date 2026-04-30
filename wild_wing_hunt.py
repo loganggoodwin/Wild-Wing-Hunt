@@ -294,8 +294,9 @@ class WildWingHunt:
             pygame.mixer.init()
         except pygame.error:
             pass
-        self.screen = pygame.display.set_mode((WIDTH, HEIGHT))
-        pygame.display.set_caption("Wild Wing Hunt")
+        self.fullscreen = "--fullscreen" in sys.argv
+        self.screen = pygame.Surface((WIDTH, HEIGHT))
+        self.set_display_mode()
         pygame.mouse.set_visible(False)
         self.clock = pygame.time.Clock()
         self.title_image = load_title_image()
@@ -319,6 +320,20 @@ class WildWingHunt:
         self.frame = 0
         self.spawn_duck_pending = False
 
+    def set_display_mode(self) -> None:
+        """Apply windowed or fullscreen display mode while keeping the game at 960x720."""
+        flags = getattr(pygame, "SCALED", 0)
+        if self.fullscreen:
+            flags |= pygame.FULLSCREEN
+        self.screen = pygame.display.set_mode((WIDTH, HEIGHT), flags)
+        pygame.display.set_caption("Wild Wing Hunt")
+
+    def toggle_fullscreen(self) -> None:
+        """Toggle fullscreen mode with F11 or Alt+Enter."""
+        self.fullscreen = not self.fullscreen
+        self.set_display_mode()
+        pygame.mouse.set_visible(False)
+
     def reset_game(self) -> None:
         self.score = 0
         self.round_no = 1
@@ -336,17 +351,69 @@ class WildWingHunt:
         self.spawn_duck_pending = True
 
     def spawn_duck(self) -> None:
-        side = random.choice(["left", "right"])
-        speed = 3.1 + self.round_no * 0.45 + random.random() * 1.3
-        scale = 3
-        y = random.randint(130, GROUND_Y - 170)
-        if side == "left":
-            x = -120
-            vx = speed
+        """Spawn every bird from one side of the screen and send it across to the opposite side."""
+        round_boost = min(self.round_no, 12)
+
+        # Speed varies every target, then rises a little each round.
+        speed_min = 2.8 + round_boost * 0.22
+        speed_max = 5.3 + round_boost * 0.36
+        speed = random.uniform(speed_min, speed_max)
+
+        # A few birds are quick flyers, like the surprise fast birds in old arcade games.
+        if random.random() < 0.18:
+            speed *= random.uniform(1.15, 1.38)
+
+        # Most birds are normal sized, with occasional smaller far-away birds.
+        scale = random.choices([2, 3], weights=[2, 8], k=1)[0]
+
+        # Choose a true side-to-side direction: left-to-right or right-to-left.
+        left_to_right = random.random() < 0.5
+        edge_buffer = random.randint(90, 185)
+        if left_to_right:
+            x = -edge_buffer
+            target_x = WIDTH + random.randint(120, 260)
         else:
-            x = WIDTH + 70
-            vx = -speed
-        vy = random.uniform(-1.6, 1.6)
+            x = WIDTH + edge_buffer
+            target_x = -random.randint(120, 260)
+
+        # Random flight lanes keep the game fair while still changing position every bird.
+        lane = random.choices(
+            ["high", "middle", "low", "rising", "dropping"],
+            weights=[16, 34, 26, 12, 12],
+            k=1,
+        )[0]
+
+        if lane == "high":
+            y = random.randint(80, 170)
+            target_y = random.randint(90, 210)
+        elif lane == "middle":
+            y = random.randint(175, 330)
+            target_y = random.randint(150, 360)
+        elif lane == "low":
+            y = random.randint(GROUND_Y - 185, GROUND_Y - 112)
+            target_y = random.randint(GROUND_Y - 195, GROUND_Y - 105)
+        elif lane == "rising":
+            y = random.randint(GROUND_Y - 145, GROUND_Y - 105)
+            target_y = random.randint(95, 240)
+        else:  # dropping
+            y = random.randint(90, 215)
+            target_y = random.randint(GROUND_Y - 210, GROUND_Y - 115)
+
+        # Add small offsets so two birds in the same lane do not fly the exact same line.
+        y += random.randint(-18, 18)
+        target_y += random.randint(-22, 22)
+        y = max(78, min(GROUND_Y - 100, y))
+        target_y = max(88, min(GROUND_Y - 100, target_y))
+
+        dx = target_x - x
+        dy = target_y - y
+        distance = max(1.0, math.hypot(dx, dy))
+        vx = (dx / distance) * speed
+        vy = (dy / distance) * speed
+
+        # Tiny wobble preserves the arcade feel without turning the duck back around.
+        vy += random.uniform(-0.32, 0.32)
+
         self.duck = Duck(x=x, y=y, vx=vx, vy=vy, scale=scale, color_variant=random.randint(0, 2))
         self.targets_seen += 1
         self.shots_left = SHOTS_PER_DUCK
@@ -525,13 +592,15 @@ class WildWingHunt:
             draw_text(self.screen, "WING", (WIDTH // 2, 300), self.big_font, WHITE, center=True)
             draw_text(self.screen, "HUNT", (WIDTH // 2, 390), self.big_font, RED, center=True)
 
-        start_rect = pygame.Rect(WIDTH // 2 - 225, HEIGHT - 148, 450, 66)
+        start_rect = pygame.Rect(WIDTH // 2 - 225, HEIGHT - 158, 450, 66)
         pygame.draw.rect(self.screen, BLACK, start_rect)
         pygame.draw.rect(self.screen, YELLOW, start_rect, 4)
-        prompt = "CLICK OR PRESS ENTER"
+        prompt = "CLICK / ENTER TO START"
         if (self.frame // 32) % 2 == 0:
             draw_text(self.screen, prompt, start_rect.center, self.mid_font, GREEN, center=True)
-        draw_text(self.screen, "Mouse aims  |  Left click shoots  |  Esc quits", (WIDTH // 2, HEIGHT - 52), self.small_font, WHITE, center=True)
+        draw_text(self.screen, "PRESS START", (WIDTH // 2, HEIGHT - 88), self.small_font, YELLOW, center=True)
+        draw_text(self.screen, "AIM FAST. SHOOT TRUE. BAG 'EM ALL!", (WIDTH // 2, HEIGHT - 58), self.small_font, YELLOW, center=True)
+        draw_text(self.screen, "Mouse aims | Left click shoots | F11 fullscreen | Esc quits", (WIDTH // 2, HEIGHT - 28), self.tiny_font, WHITE, center=True)
         draw_scanlines(self.screen)
         self.draw_crosshair()
 
@@ -585,6 +654,8 @@ class WildWingHunt:
                 elif event.type == pygame.KEYDOWN:
                     if event.key == pygame.K_ESCAPE:
                         running = False
+                    elif event.key == pygame.K_F11 or (event.key == pygame.K_RETURN and event.mod & pygame.KMOD_ALT):
+                        self.toggle_fullscreen()
                     elif event.key in (pygame.K_RETURN, pygame.K_SPACE):
                         self.handle_click(pygame.mouse.get_pos())
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
